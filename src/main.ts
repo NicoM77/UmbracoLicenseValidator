@@ -17,14 +17,15 @@ function required<T extends HTMLElement>(id: string): T {
 }
 
 const ui = {
-  tree: required('product-tree'),
-  title: required('workspace-title'),
+  picker: required('product-picker'),
   form: required<HTMLFormElement>('validator'),
   key: required<HTMLElement & { value: string }>('license-key'),
   domain: required<HTMLElement & { value: string }>('domain'),
+  domainPreview: required('domain-preview'),
   submit: required('submit'),
   clear: required('clear'),
   result: required('result'),
+  verdict: required('verdict'),
   resultTag: required('result-tag'),
   resultIcon: required('result-icon'),
   resultHeadline: required('result-headline'),
@@ -38,46 +39,55 @@ const ui = {
 let selected: Product = PRODUCTS[0]!;
 let inFlight: AbortController | undefined;
 
-// ── product tree ────────────────────────────────────────────────────────────
+// ── product picker ──────────────────────────────────────────────────────────
 
-function buildTree(): void {
+function buildPicker(): void {
   for (const product of PRODUCTS) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset['productId'] = product.id;
-    button.addEventListener('click', () => select(product));
+    const option = document.createElement('label');
+    option.className = 'product';
 
-    const icon = document.createElement('uui-icon');
-    icon.setAttribute('name', 'document');
-    icon.setAttribute('aria-hidden', 'true');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'product';
+    radio.value = product.id;
+    radio.checked = product === selected;
+    radio.addEventListener('change', () => select(product));
 
-    const label = document.createElement('span');
-    label.append(product.name);
+    const name = document.createElement('span');
+    name.className = 'product-name';
+    name.textContent = product.name.replace(/^Umbraco /, '');
+
+    option.append(radio, name);
     if (product.edition) {
       const edition = document.createElement('span');
       edition.className = 'edition';
-      edition.append(` (${product.edition})`);
-      label.append(edition);
+      edition.textContent = product.edition;
+      option.append(edition);
     }
-
-    button.append(icon, label);
-    ui.tree.append(button);
+    ui.picker.append(option);
   }
 }
 
 function select(product: Product): void {
   selected = product;
-  ui.title.textContent = productLabel(product);
-  for (const button of ui.tree.querySelectorAll('button')) {
-    button.setAttribute('aria-current', String(button.dataset['productId'] === product.id));
-  }
   hideResult();
+}
+
+// ── domain preview ──────────────────────────────────────────────────────────
+
+/** Shows what will actually be sent when it differs from what was typed. */
+function updateDomainPreview(): void {
+  const typed = ui.domain.value.trim();
+  const hostname = toHostname(typed);
+  const differs = hostname !== '' && hostname !== typed;
+  ui.domainPreview.toggleAttribute('hidden', !differs);
+  ui.domainPreview.textContent = differs ? `Will be checked as ${hostname}` : '';
 }
 
 // ── field errors ────────────────────────────────────────────────────────────
 
 function setFieldError(field: HTMLElement, message: string | null): void {
-  const editor = field.parentElement;
+  const editor = field.closest('.step');
   if (!editor) return;
 
   editor.querySelector('.field-error')?.remove();
@@ -131,7 +141,7 @@ function addTable(heading: string, rows: readonly (readonly [string, string?])[]
   if (rows.length === 0) return;
 
   const section = document.createElement('section');
-  const title = document.createElement('h4');
+  const title = document.createElement('h3');
   title.textContent = heading;
 
   const table = document.createElement('uui-table');
@@ -191,19 +201,16 @@ function show(response: ValidationResponse, hostname: string): void {
 
   ui.resultRaw.textContent = JSON.stringify(response, null, 2);
   ui.result.toggleAttribute('hidden', false);
-  ui.result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  ui.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function paintVerdict(verdict: Verdict): void {
-  const container = ui.resultHeadline.closest('.verdict');
-  container?.setAttribute('data-tone', verdict.tone);
+  ui.verdict.setAttribute('data-tone', verdict.tone);
 
   ui.resultIcon.setAttribute('name', verdict.icon);
   ui.resultHeadline.textContent = verdict.headline;
   ui.resultDetail.textContent = verdict.detail;
 
-  ui.resultTag.setAttribute('color', verdict.tone === 'default' ? 'default' : verdict.tone);
-  ui.resultTag.setAttribute('look', 'primary');
   ui.resultTag.textContent = verdict.licensed ? 'Valid' : 'Not valid';
 }
 
@@ -259,6 +266,7 @@ async function run(): Promise<void> {
 
   ui.submit.setAttribute('state', 'waiting');
   ui.domain.value = input.hostname;
+  updateDomainPreview();
 
   // The call and the rendering are kept apart so that a fault in one is never
   // reported as the other — telling someone the network failed when it did not
@@ -306,11 +314,21 @@ ui.form.addEventListener('submit', (event) => {
 ui.clear.addEventListener('click', () => {
   ui.key.value = '';
   ui.domain.value = '';
+  updateDomainPreview();
   clearFieldErrors();
   hideResult();
   ui.submit.removeAttribute('state');
   ui.key.focus();
 });
 
-buildTree();
-select(selected);
+ui.domain.addEventListener('input', updateDomainPreview);
+
+// Ctrl/Cmd+Enter in the multi-line key field submits, as Enter does in the domain field.
+ui.key.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    ui.form.requestSubmit();
+  }
+});
+
+buildPicker();
